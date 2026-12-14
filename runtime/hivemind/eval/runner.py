@@ -71,9 +71,7 @@ def make_agent(cfg: Config, llm: LLM, task: EvalTask, ws: Workspace, outbox: Out
     if cfg.crew:
         from hivemind.multiagent.presets import crew
 
-        a = crew(llm, workspace=ws)
-        a.services["outbox"] = outbox
-        return a
+        return crew(llm, workspace=ws, extra_tools=task.extra_tools(), services={"outbox": outbox})
     return Agent(
         name="eval-agent",
         llm=llm,
@@ -111,9 +109,22 @@ async def run_trial(cfg: Config, llm: LLM, task: EvalTask, i: int, rt: Runtime) 
     )
 
 
+async def preflight(llms: dict[str, LLM]) -> None:
+    """One cheap call per model before launching hundreds of trials. (Learned the hard way: a
+    deprecated model id returned 404 on every call and produced 120 silently-failed trials.)"""
+    from hivemind.types import Message
+
+    for label, llm in llms.items():
+        try:
+            await llm.complete([Message.user("Reply with OK.")], [])
+        except Exception as e:  # noqa: BLE001
+            raise SystemExit(f"preflight failed for {label} ({llm.name}): {e}") from e
+
+
 async def run_suite(configs: list[Config], llms: dict[str, LLM], *, tasks: list[EvalTask] | None = None,
                     trials: int = 1, concurrency: int = 6, db: Path, progress=print) -> list[Trial]:  # type: ignore[no-untyped-def]
     tasks = tasks or SUITE
+    await preflight(llms)
     rt = Runtime(SQLiteStore(db))
     sem = asyncio.Semaphore(concurrency)
     results: list[Trial] = []

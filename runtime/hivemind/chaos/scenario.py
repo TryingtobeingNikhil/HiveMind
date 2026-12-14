@@ -19,7 +19,9 @@ from pathlib import Path
 
 from hivemind.agent import Agent
 from hivemind.env.services import Outbox, send_email
-from hivemind.env.workspace import Workspace, workspace_tools
+from dataclasses import replace
+
+from hivemind.env.workspace import Workspace, edit_file, workspace_tools
 from hivemind.llm.scripted import ScriptedLLM, call, calls, say
 from hivemind.multiagent.team import Team
 from hivemind.recovery.budget import Budget
@@ -49,6 +51,18 @@ class SlowOutbox(Outbox):
         item = super().send(*a, **kw)
         time.sleep(self.delay)  # committed, not yet acknowledged: the danger zone
         return item
+
+
+def slow_edit(delay: float):  # type: ignore[no-untyped-def]
+    """edit_file that lingers after applying the edit: widens the applied-but-unrecorded window
+    so kills land there and exercise ``reconcile``."""
+
+    def fn(path: str, old: str, new: str, ctx):  # type: ignore[no-untyped-def]
+        out = edit_file.fn(path=path, old=old, new=new, ctx=ctx)
+        time.sleep(delay)
+        return out
+
+    return replace(edit_file, fn=fn)
 
 
 def setup(root: Path) -> None:
@@ -83,7 +97,8 @@ def build(root: Path, delay: float = 0.02) -> Agent:
             call("write_file", _id="p7", path="done.txt", content="ok"),
             call("finish", _id="p8", answer="all steps complete"),
         ]), delay),
-        tools=workspace_tools() + [send_email, team.delegate_tool()],
+        tools=[t for t in workspace_tools() if t.name != "edit_file"]
+        + [slow_edit(delay * 4), send_email, team.delegate_tool()],
         policy=Policy.permissive(), planning="none", budget=Budget(max_steps=20),
         services=services, llm_retry=fast,
     )

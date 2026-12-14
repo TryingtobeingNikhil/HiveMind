@@ -3,6 +3,7 @@ import Header from './components/Header'
 import LeftPanel from './components/LeftPanel'
 import CenterPanel from './components/CenterPanel'
 import RightPanel from './components/RightPanel'
+import AgentView from './components/AgentView'
 import { useResearch } from './hooks/useResearch'
 
 /**
@@ -14,6 +15,8 @@ import { useResearch } from './hooks/useResearch'
 export default function App() {
   const { activeSession, history, isRunning, startResearch, loadSession } = useResearch()
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
+  // 'pipeline' | 'agent'; deep-linkable: /?mode=agent&run=<run_id>
+  const [mode, setMode] = useState(() => new URLSearchParams(window.location.search).get('mode') === 'agent' ? 'agent' : 'pipeline')
 
   return (
     <div
@@ -21,10 +24,12 @@ export default function App() {
       style={{ height: '100dvh', backgroundColor: 'var(--bg-base)' }}
     >
       {/* Header */}
-      <Header />
+      <Header mode={mode} onModeChange={setMode} />
+
+      {mode === 'agent' && <AgentView />}
 
       {/* Three-panel body */}
-      <div className="flex flex-1 min-h-0 relative">
+      <div className={`flex flex-1 min-h-0 relative ${mode === 'agent' ? 'hidden' : ''}`}>
 
         {/* ── Desktop: Left panel ── */}
         <div className="hidden lg:flex">

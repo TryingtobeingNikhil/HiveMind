@@ -17,8 +17,8 @@ Method:
    terms) instead of giving up after one query. Several searches can go in one turn.
 4. Draft a structured report in markdown: Executive summary, one section per sub-question, and a final
    "Gaps & limitations" section. Cite every factual claim inline as [filename#chunk_index].
-5. Delegate the draft to the fact_checker with the full draft text. If it reports unsupported claims, fix or
-   remove them (search again if needed).
+5. Call fact_check(draft=<your complete draft>). If it reports unsupported claims, fix or remove them
+   (search again if needed).
 6. finish(answer=<final report>).
 
 Never state a fact you did not find in a search result. If the collection doesn't cover something, say so in
@@ -83,7 +83,13 @@ def build_research_agent(settings: Any, memory_service: Any, doc_repository: Any
     team = Team("hivemind", {"fact_checker": checker})
     return Agent(
         "hivemind-researcher", llm, RESEARCHER,
-        tools=[list_documents, search_documents, team.delegate_tool()],
+        tools=[list_documents, search_documents, team.role_tool(
+            "fact_checker", name="fact_check", param="draft",
+            description="Have an independent fact-checker verify every cited claim in your draft report.",
+            param_description="The COMPLETE draft report text, with its [filename#chunk] citations.",
+            framing="Verify every cited claim in this draft against the document collection.\n\n"
+                    "--- DRAFT ---\n{draft}",
+        )],
         planning="incremental",
         budget=Budget(max_steps=int(os.environ.get("AGENT_MAX_STEPS", 30)),
                       max_cost_usd=float(os.environ.get("AGENT_MAX_COST_USD", 1.0))),

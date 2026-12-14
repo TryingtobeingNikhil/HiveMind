@@ -13,6 +13,7 @@ from hivemind.llm.base import LLM
 from hivemind.memory.store import MemoryStore
 from hivemind.multiagent.team import Team
 from hivemind.recovery.budget import Budget
+from hivemind.tools.base import Effect, Tool
 from hivemind.tools.permissions import Policy
 
 RESEARCHER = """\
@@ -43,14 +44,18 @@ You are the coordinator of a small team. You do not touch the workspace yourself
 
 
 def crew(llm: LLM, *, workspace, memory: MemoryStore | None = None, child_llm: LLM | None = None,
-         memory_mode: str = "isolated", budget: Budget | None = None) -> Agent:
+         memory_mode: str = "isolated", budget: Budget | None = None, extra_tools: list[Tool] | None = None,
+         services: dict | None = None) -> Agent:
+    """``extra_tools`` go to the executor; the read-only ones also go to researcher and verifier."""
     child_llm = child_llm or llm
-    services = {"workspace": workspace}
-    researcher = Agent("researcher", child_llm, RESEARCHER, tools=[list_files, read_file, search_files],
+    extra = list(extra_tools or [])
+    extra_ro = [t for t in extra if t.effect == Effect.READ]
+    services = {"workspace": workspace, **(services or {})}
+    researcher = Agent("researcher", child_llm, RESEARCHER, tools=[list_files, read_file, search_files, *extra_ro],
                        planning="none", budget=Budget(max_steps=15), services=services)
-    executor = Agent("executor", child_llm, EXECUTOR, tools=workspace_tools(), planning="incremental",
+    executor = Agent("executor", child_llm, EXECUTOR, tools=workspace_tools() + extra, planning="incremental",
                      budget=Budget(max_steps=25), policy=Policy.permissive(), services=services)
-    verifier = Agent("verifier", child_llm, VERIFIER, tools=[list_files, read_file, search_files, shell],
+    verifier = Agent("verifier", child_llm, VERIFIER, tools=[list_files, read_file, search_files, shell, *extra_ro],
                      planning="none", budget=Budget(max_steps=15), policy=Policy.permissive(), services=services)
     team = Team("crew", {"researcher": researcher, "executor": executor, "verifier": verifier},
                 memory=memory, memory_mode=memory_mode)  # type: ignore[arg-type]

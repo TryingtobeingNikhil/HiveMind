@@ -75,6 +75,9 @@ def build_trace(store: EventStore, run_id: str, _depth: int = 0) -> Span:
             root.children.append(Span(name=f"model error (attempt {d.get('attempt', '-')})", kind="error",
                                       start=prev_ts, end=e.ts, status="error", attrs=d))
         elif e.type == "tool_started":
+            if d["call_id"] in open_tools:  # started again: the previous attempt died with the process
+                old, _ = open_tools.pop(d["call_id"])
+                old.status, old.name = "interrupted", old.name + "  (interrupted by crash, re-run safely)"
             sp = Span(name=f"{d['name']}", kind="tool", start=e.ts, end=e.ts, status="running",
                       attrs={"args": d.get("args"), "effect": d.get("effect"), "call_id": d["call_id"],
                              "idempotency_key": d.get("idempotency_key")})
@@ -90,6 +93,10 @@ def build_trace(store: EventStore, run_id: str, _depth: int = 0) -> Span:
                 root.children.append(sp)
             sp.status = r["status"]
             sp.attrs.update(output=r["output"], attempts=r.get("attempts"), replayed=r.get("replayed"))
+            if r.get("replayed"):
+                sp.name += "  (reconciled after crash: already done, not re-run)"
+            elif r["status"] == "in_doubt":
+                sp.name += "  (crashed mid-call: outcome unknown, model told to verify)"
             if d.get("child_run_id") and _depth < 6:
                 try:
                     sp.children.append(build_trace(store, d["child_run_id"], _depth + 1))
@@ -121,7 +128,7 @@ def build_trace(store: EventStore, run_id: str, _depth: int = 0) -> Span:
 # ── terminal ──────────────────────────────────────────────────────────────────
 
 _ICON = {"ok": "✓", "completed": "✓", "error": "✗", "failed": "✗", "invalid": "?", "denied": "⊘",
-         "timeout": "⏱", "in_doubt": "⚠", "stopped": "■", "warn": "!", "running": "…",
+         "timeout": "⏱", "in_doubt": "⚠", "interrupted": "↯", "stopped": "■", "warn": "!", "running": "…",
          "awaiting_approval": "⏸"}
 
 
@@ -183,7 +190,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 440px;height:calc(100vh - 
 .dur{text-align:right;color:var(--dim)}
 .k-run .bar{background:var(--run);opacity:.18}.k-model .bar{background:var(--model)}.k-tool .bar{background:var(--tool)}
 .k-error .bar,.s-error .bar,.s-failed .bar,.s-invalid .bar,.s-timeout .bar{background:var(--err)}
-.s-denied .bar,.s-in_doubt .bar{background:var(--warn)}
+.s-denied .bar,.s-in_doubt .bar,.s-interrupted .bar{background:var(--warn)}
 .k-note .tick{background:var(--note)}.k-plan .tick{background:var(--plan)}.k-compact .tick{background:var(--note)}
 .k-approval .tick{background:var(--approval)}.k-resume .tick{background:var(--warn)}
 .c-model{color:var(--model)}.c-tool{color:var(--tool)}.c-error,.c-bad{color:var(--err)}.c-warn{color:var(--warn)}.c-note,.c-compact{color:var(--note)}.c-plan{color:var(--plan)}.c-approval{color:var(--approval)}.c-resume{color:var(--warn)}
@@ -198,7 +205,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 440px;height:calc(100vh - 
 <div class="legend"><span style="--c:var(--model)">model</span><span style="--c:var(--tool)">tool</span><span style="--c:var(--err)">error</span><span style="--c:var(--warn)">in doubt / denied</span><span style="--c:var(--note)">runtime note</span><span style="--c:var(--plan)">plan</span></div></header>
 <main><div id="rows"><div class="tabs" id="tabs"></div><div id="list"></div></div><div id="detail"><div class="m" style="color:var(--dim)">Click a row to inspect it.</div></div></main>
 <script>
-const DATA=__DATA__;const ICON={ok:"✓",completed:"✓",error:"✗",failed:"✗",invalid:"?",denied:"⊘",timeout:"⏱",in_doubt:"⚠",stopped:"■",warn:"!",running:"…",awaiting_approval:"⏸"};
+const DATA=__DATA__;const ICON={ok:"✓",completed:"✓",error:"✗",failed:"✗",invalid:"?",denied:"⊘",timeout:"⏱",in_doubt:"⚠",interrupted:"↯",stopped:"■",warn:"!",running:"…",awaiting_approval:"⏸"};
 let cur=0;const esc=s=>String(s??"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 function tabs(){const t=document.getElementById("tabs");if(DATA.length<2){t.style.display="none";return}
 t.innerHTML=DATA.map((d,i)=>`<button class="${i==cur?"on":""}" onclick="cur=${i};render()">${esc(d[0].name.slice(0,48))}</button>`).join("")}
@@ -206,7 +213,7 @@ function render(){tabs();const rows=DATA[cur];const r0=rows[0];const t0=Math.min
 const a=r0.attrs;document.getElementById("meta").innerHTML=`<b>${esc(a.status)}</b> · stop=${esc(a.stop_reason)} · <b>${a.steps}</b> steps · <b>${a.tokens}</b> tokens · <b>$${(+a.cost_usd).toFixed(4)}</b> · ${(span).toFixed(1)}s · ${esc(a.model)}`;
 document.getElementById("list").innerHTML=rows.map((r,i)=>{const l=(r.start-t0)/span*100,w=Math.max(.25,(r.end-r.start)/span*100);
 const mark=["note","plan","compact","approval","resume"].includes(r.kind)?`<div class="tick" style="left:${l}%"></div>`:`<div class="bar" style="left:${l}%;width:${w}%"></div>`;
-const bad=["error","failed","invalid","timeout"].includes(r.status)?"c-bad":["denied","in_doubt","warn"].includes(r.status)?"c-warn":"c-"+r.kind;
+const bad=["error","failed","invalid","timeout"].includes(r.status)?"c-bad":["denied","in_doubt","warn","interrupted"].includes(r.status)?"c-warn":"c-"+r.kind;
 return `<div class="row k-${r.kind} s-${r.status}" onclick="show(${i},this)"><div class="lbl" style="padding-left:${r.depth*16}px"><span class="i ${bad}">${ICON[r.status]||"·"}</span> ${esc(r.name)}</div><div class="track">${mark}</div><div class="dur">${["note","plan","compact","approval","resume"].includes(r.kind)?"":r.ms.toFixed(0)+"ms"}</div></div>`}).join("");show(0)}
 function show(i,el){document.querySelectorAll(".row").forEach(x=>x.classList.remove("sel"));(el||document.querySelector(".row"))?.classList.add("sel");
 const r=DATA[cur][i];let h=`<h2>${esc(r.name)}</h2><div style="color:var(--dim)">${r.kind} · ${esc(r.status)}${r.ms?` · ${r.ms.toFixed(0)}ms`:""}</div>`;

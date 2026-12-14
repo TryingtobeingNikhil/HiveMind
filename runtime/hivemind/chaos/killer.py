@@ -49,6 +49,32 @@ def _spawn(root: Path) -> subprocess.Popen[bytes]:
     return subprocess.Popen([*WORKER, str(root)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
+def _event_count(db_path: Path) -> int:
+    if not db_path.exists():
+        return 0
+    try:
+        store = SQLiteStore(db_path)
+        try:
+            return int(store._db.execute("SELECT COUNT(*) FROM events").fetchone()[0])
+        finally:
+            store.close()
+    except Exception:  # noqa: BLE001 - db mid-creation
+        return 0
+
+
+def _wait_for_progress(p: subprocess.Popen[bytes], db: Path, baseline: int, timeout: float = 10.0) -> bool:
+    """Block until the worker has appended at least one new event (or exited).
+    Kills are timed from here, so they land during agent work, not interpreter start-up."""
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < timeout:
+        if p.poll() is not None:
+            return False
+        if _event_count(db) > baseline:
+            return True
+        time.sleep(0.005)
+    return True
+
+
 def _last_event(db_path: Path) -> str:
     if not db_path.exists():
         return "(nothing written)"
@@ -105,10 +131,12 @@ def check(root: Path) -> tuple[list[str], int]:
 
 
 def clean_duration() -> float:
+    """Agent-work time of a clean run: from its first durable event to exit."""
     root = Path(tempfile.mkdtemp(prefix="hm-chaos-clean-"))
     setup(root)
-    t0 = time.perf_counter()
     p = _spawn(root)
+    _wait_for_progress(p, root / "runs.db", 0)
+    t0 = time.perf_counter()
     p.wait()
     if p.returncode != 0:
         raise RuntimeError(f"clean run failed: {p.stderr.read().decode() if p.stderr else ''}")
@@ -121,11 +149,13 @@ def trial(i: int, duration: float, rng: random.Random, rekill: float = 0.35, max
     res = TrialResult(trial=i, kills=0)
     t0 = time.perf_counter()
     for attempt in range(max_procs):
+        db = root / "runs.db"
+        baseline = _event_count(db)
         p = _spawn(root)
         kill = attempt == 0 or rng.random() < rekill
-        if kill:
+        if kill and _wait_for_progress(p, db, baseline):
             try:
-                p.wait(timeout=rng.uniform(0.05, duration * 1.05))
+                p.wait(timeout=rng.uniform(0.0, duration))
             except subprocess.TimeoutExpired:
                 os.kill(p.pid, signal.SIGKILL)
                 p.wait()
@@ -148,7 +178,7 @@ def trial(i: int, duration: float, rng: random.Random, rekill: float = 0.35, max
 def run(n: int = 30, seed: int = 0, progress=print) -> list[TrialResult]:  # type: ignore[no-untyped-def]
     rng = random.Random(seed)
     d = clean_duration()
-    progress(f"clean run takes {d:.2f}s (incl. interpreter start); killing at random points in [0, {d * 1.05:.2f}s]")
+    progress(f"clean run: {d:.2f}s of agent work; each kill lands uniformly in [first event, +{d:.2f}s]")
     out = []
     for i in range(n):
         r = trial(i, d, rng)
@@ -164,12 +194,15 @@ def report(results: list[TrialResult]) -> str:
     kills = sum(r.kills for r in results)
     bad = [r for r in results if r.violations]
     where = Counter(k for r in results for k in r.killed_after)
+    mid = sum(n for k, n in where.items() if k.endswith("tool_started"))
     lines = [
         "# Chaos report: SIGKILL at random points",
         "",
         f"- trials: **{len(results)}**, processes killed: **{kills}** "
         f"(max {max((r.kills for r in results), default=0)} kills in one run)",
-        f"- in-doubt tool calls reconciled after a kill: **{sum(r.recovered_in_doubt for r in results)}**",
+        f"- kills that landed **mid-tool-call** (intent logged, result not yet): **{mid}**",
+        f"- non-idempotent calls reconciled after a kill (`reconcile` / IN_DOUBT path): "
+        f"**{sum(r.recovered_in_doubt for r in results)}**",
         f"- invariant violations: **{sum(len(r.violations) for r in results)}** in {len(bad)} trials",
         "",
         "Invariants: I1 runs complete · I2 each email sent exactly once · I3 files have final content "

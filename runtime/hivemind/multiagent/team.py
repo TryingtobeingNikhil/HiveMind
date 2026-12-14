@@ -58,6 +58,24 @@ class Team:
     def descriptions(self) -> str:
         return "\n".join(f"- {k}: {a.instructions.strip().splitlines()[0][:160]}" for k, a in self.members.items())
 
+    def role_tool(self, member: str, *, name: str, description: str, param: str, param_description: str,
+                  framing: str) -> Tool:
+        """A delegation tool with a fixed role and a single typed input.
+
+        Free-form ``delegate(agent, task)`` lets the caller send *anything*, and models do send the
+        wrong thing (observed: a researcher asked its fact-checker to *write* the report instead of
+        passing the draft to check). A dedicated ``fact_check(draft)`` tool makes the right call the
+        only call the schema allows. ``framing`` is formatted with ``{<param>}``.
+        """
+        inner = self.delegate_tool().fn
+
+        async def fn(ctx: ToolContext, **kw: str) -> str:
+            return await inner(agent=member, task=framing.format(**kw), ctx=ctx)
+
+        args = create_model(f"{name}_args", **{param: (str, Field(description=param_description))})
+        return Tool(name=name, description=description, fn=fn, args_model=args, effect=Effect.WRITE,
+                    idempotent=True, parallel_safe=True, timeout=1800, max_output_chars=12_000, wants_ctx=True)
+
     def delegate_tool(self) -> Tool:
         names = tuple(self.members)
         team = self

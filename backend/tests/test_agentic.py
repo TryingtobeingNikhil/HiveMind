@@ -59,7 +59,7 @@ class RoleLLM:
         script = [
             [ToolCall(id="a", name="list_documents", arguments="{}")],
             [ToolCall(id="b", name="search_documents", arguments='{"query": "hallucination"}')],
-            [ToolCall(id="c", name="delegate", arguments='{"agent": "fact_checker", "task": "check: draft [paper.pdf#3]"}')],
+            [ToolCall(id="c", name="fact_check", arguments='{"draft": "Grounding helps [paper.pdf#3]"}')],
             [ToolCall(id="d", name="finish", arguments='{"answer": "## Summary\\nGrounding helps [paper.pdf#3]"}')],
         ]
         return LLMResponse(message=Message(role="assistant", tool_calls=script[min(n, 3)]))
@@ -86,3 +86,11 @@ async def test_service_recovers_interrupted_runs(tmp_path):
             break
         await asyncio.sleep(0.02)
     assert svc.runtime.load("run_dead").status.value == "completed"
+
+
+async def test_fact_check_sends_the_draft_not_an_instruction(tmp_path):
+    agent = build_research_agent(SimpleNamespace(), FakeMemory(), FakeRepo(), llm=RoleLLM())
+    svc = AgentRunService(tmp_path / "runs.db", agent)
+    st = await svc.runtime.run(agent, "q")
+    child = next(r for r in svc.runtime.store.runs() if r["parent_run_id"] == st.run_id)
+    assert child["task"].startswith("Verify every cited claim") and "Grounding helps [paper.pdf#3]" in child["task"]
