@@ -1,5 +1,5 @@
 # ══════════════════════════════════════════════════════════════════════════════
-# Open Deep Research — Backend Dockerfile
+# HiveMind — Backend Dockerfile (build from repo root: docker build -f backend/Dockerfile .)
 # Multi-stage build: builder (deps) → runtime (lean image)
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -14,10 +14,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy and install Python dependencies into a dedicated prefix
-COPY requirements.txt .
+# Copy and install Python dependencies into a dedicated prefix.
+# Build context is the repo root so the agent runtime (../runtime) is available.
+COPY backend/requirements.txt .
+COPY runtime/ /build/runtime/
 RUN pip install --upgrade pip \
-    && pip install --prefix=/install --no-cache-dir -r requirements.txt
+    && pip install --prefix=/install --no-cache-dir -r requirements.txt \
+    && pip install --prefix=/install --no-cache-dir /build/runtime
 
 
 # ── Stage 2: Runtime image ────────────────────────────────────────────────────
@@ -42,7 +45,7 @@ COPY --from=builder /install /usr/local
 WORKDIR /app
 
 # Copy application source
-COPY app/ ./app/
+COPY backend/app/ ./app/
 
 # Ensure data directories exist and have correct ownership
 RUN mkdir -p data/chroma data/uploads \

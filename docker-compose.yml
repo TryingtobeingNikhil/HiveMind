@@ -3,8 +3,8 @@ version: "3.8"
 services:
   api:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     ports:
       - "8000:8000"
     environment:
@@ -16,6 +16,10 @@ services:
       - OTEL_SERVICE_NAME=open-deep-research
       # To run properly locally, point Ollama to the host
       - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      # Agent runtime model (needs native tool calling). Unset = reuse LLM_PROVIDER settings.
+      - AGENT_MODEL=${AGENT_MODEL:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
     volumes:
       - data_volume:/app/data
     depends_on:

@@ -134,12 +134,17 @@ def edit_file(path: str, old: str, new: str, ctx: ToolContext) -> str:
 
 
 # edit_file is NOT idempotent (applying the same replacement twice can change
-# the file twice), but it is reconcilable: after a crash we can look at the file.
+# the file twice), but it is often reconcilable: after a crash, look at the file.
+# reconcile contract: return a result -> it happened; None -> it definitely did
+# not happen (safe to run); raise -> can't tell (the runtime marks it IN_DOUBT).
 def _edit_reconcile(path: str, old: str, new: str, ctx: ToolContext) -> str | None:
     text = _ws(ctx).path(path).read_text()
-    if old not in text and new in text:
+    has_old, has_new = old in text, new in text
+    if has_new and not has_old:
         return f"edited {path}"
-    return None
+    if has_old and not has_new:
+        return None
+    raise ToolError("cannot tell whether the edit was applied (old and new text both present or both absent)")
 
 
 edit_file.reconcile = _edit_reconcile

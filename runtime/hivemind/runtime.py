@@ -289,7 +289,7 @@ class Runtime:
                     self._emit(state, state.run_id, "approval_requested",
                                call_id=call.id, name=call.name, args=prepared.args, reason=why)
                     return "paused"
-                parallel = prepared.tool.effect == Effect.READ or getattr(prepared.tool, "parallel_safe", False)
+                parallel = prepared.tool.effect == Effect.READ or prepared.tool.parallel_safe
                 if batch and not parallel:
                     break
                 batch.append(prepared)

@@ -311,6 +311,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.task_queue = task_queue
     startup_log.info("ResearchTaskQueue initialised")
 
+    # Agent runtime: the research workflow rebuilt as a tool-using agent
+    # (see app/agentic). Interrupted runs from a previous process resume here.
+    from pathlib import Path as _Path
+
+    from app.agentic.research import build_research_agent
+    from app.agentic.service import AgentRunService
+
+    agent_db = _Path(settings.database_path).with_name("agent_runs.db")
+    agent_runs = AgentRunService(
+        agent_db, build_research_agent(settings, memory_service, doc_repo)
+    )
+    app.state.agent_runs = agent_runs
+    resumed = agent_runs.recover()
+    startup_log.info("Agent runtime initialised", extra={"db": str(agent_db), "resumed": resumed})
+
     app.state.ready = True
     startup_log.info("Application startup complete — Phase 4 autonomous research active")
 
@@ -321,6 +336,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     shutdown_log = get_logger(__name__)
     shutdown_log.info("Application shutdown initiated")
     app.state.ready = False
+    if getattr(app.state, "agent_runs", None) is not None:
+        await app.state.agent_runs.shutdown()
 
     # Close embedding provider
     try:

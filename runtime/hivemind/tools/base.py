@@ -74,6 +74,7 @@ class Tool:
     retries: int = 0
     max_output_chars: int = 8_000
     wants_ctx: bool = False
+    parallel_safe: bool = False  # may run concurrently with other calls in the same turn
     # Called after a crash left this tool "in doubt": returns the result if the
     # side effect actually happened, or None if it did not.
     reconcile: Callable[..., Any] | None = None

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.v1.routes import agents, documents, health, memory, retrieval, research, research_stream
+from app.api.v1.routes import agent_runs, agents, documents, health, memory, retrieval, research, research_stream
 
 router = APIRouter()
 
@@ -29,3 +29,6 @@ router.include_router(research.router)
 
 # ── Phase 5 routes ────────────────────────────────────────────────────────────
 router.include_router(research_stream.router)
+
+# ── Agent runtime (hivemind) ─────────────────────────────────────────────────
+router.include_router(agent_runs.router)
