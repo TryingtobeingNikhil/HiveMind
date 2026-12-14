@@ -131,7 +131,8 @@ def truncate(text: str, limit: int) -> str:
 class Prepared:
     call: ToolCall
     tool: Tool
-    args: dict[str, Any]
+    args: dict[str, Any]  # JSON-safe, for the event log
+    values: dict[str, Any] | None = None  # typed (pydantic models etc.), for the tool
     repaired: bool = False
 
 
@@ -171,10 +172,16 @@ class ToolExecutor:
                 output=f"Invalid arguments for '{call.name}': {_format_validation(e)}. "
                 f"Expected schema: {json.dumps(tool.spec().parameters)}",
             )
-        return Prepared(call=call, tool=tool, args=validated.model_dump(), repaired=repaired)
+        return Prepared(
+            call=call,
+            tool=tool,
+            args=validated.model_dump(mode="json"),
+            values={k: getattr(validated, k) for k in type(validated).model_fields},
+            repaired=repaired,
+        )
 
     async def _invoke_once(self, p: Prepared, ctx: ToolContext) -> Any:
-        kwargs = dict(p.args)
+        kwargs = dict(p.values if p.values is not None else p.args)
         if p.tool.wants_ctx:
             kwargs["ctx"] = ctx
         if inspect.iscoroutinefunction(p.tool.fn):

@@ -219,7 +219,7 @@ class Runtime:
                 )
                 return self._finish(state, RunStatus.FAILED, StopReason.MODEL_ERROR, error=str(e))
 
-            msg = resp.message
+            msg = self._dedupe_call_ids(state, resp.message)
             self._emit(
                 state, state.run_id, "model_responded",
                 step=state.step + 1,
@@ -401,6 +401,22 @@ class Runtime:
         self._emit(state, state.run_id, "run_finished", status=status.value, stop_reason=reason.value,
                    answer=answer, error=error, summary=None)
         return state
+
+    @staticmethod
+    def _dedupe_call_ids(state: RunState, msg: Message) -> Message:
+        """Tool-call ids key the idempotency ledger, so they must be unique per run.
+        Real providers don't guarantee that: some local models emit ``call_0`` every
+        turn, and a reused id would look like an already-finished call and be skipped."""
+        seen = set(state.started) | set(state.finished)
+        used: set[str] = set()
+        fixed = []
+        for c in msg.tool_calls:
+            cid = c.id or "call"
+            if cid in seen or cid in used:
+                cid = f"{cid}~{state.step + 1}.{len(used)}"
+            used.add(cid)
+            fixed.append(c.model_copy(update={"id": cid}))
+        return msg.model_copy(update={"tool_calls": fixed}) if msg.tool_calls else msg
 
     @staticmethod
     def _last_text(state: RunState) -> str | None:
