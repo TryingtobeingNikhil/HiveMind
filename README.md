@@ -17,9 +17,38 @@
 
 **Not a chatbot. Not a single-pass RAG system. A self-correcting research engine that knows when it doesn't know enough.**
 
-[Quick Start](#-quick-start) · [Architecture](#-architecture) · [How It Works](#-how-it-works) · [Engineering Decisions](#-key-engineering-decisions) · [API Reference](#-api-reference)
+[Agent Runtime](#-two-engines-a-pipeline-and-an-agent-runtime) · [Quick Start](#-quick-start) · [Architecture](#-architecture) · [How It Works](#-how-it-works) · [Engineering Decisions](#-key-engineering-decisions) · [API Reference](#-api-reference)
 
 </div>
+
+---
+
+## ⬢ Two engines: a pipeline and an agent runtime
+
+HiveMind now ships two ways to answer a research question, side by side, so you can compare them:
+
+| | **Pipeline** (`backend/app/orchestration`) | **Agent** (`backend/app/agentic` on [`runtime/`](runtime)) |
+|---|---|---|
+| who decides the next step | hard-coded stage order | the model, via tool calls |
+| retrieval | one query per planned task | as many searches as it needs, re-phrased when weak |
+| quality check | critic + confidence threshold | independent fact-checker agent re-verifies every citation |
+| crash mid-run | session lost | resumes from its event log on server restart |
+| observability | OpenTelemetry spans | per-step trace from the log, live in the UI |
+
+The runtime under the agent is built from scratch, with no agent framework: an event-sourced loop with a
+validated tool layer, idempotent retries, loop detection, budgets, context compaction, planning
+strategies, multi-agent delegation, an eval harness with 15 verifiable tasks, and a chaos suite
+that `SIGKILL`s the process at random points. **[Read the runtime README →](runtime/README.md)**
+
+<p align="center"><img src="runtime/docs/img/crash-recovery-trace.png" width="860" alt="Trace of a run killed three times that still sent each email exactly once"></p>
+<p align="center"><sub>A run killed three times, including right after an email was sent and inside a child agent. It resumed each time and still sent every email exactly once.</sub></p>
+
+```bash
+# try the agent from the UI: toggle "Agent" in the header, or
+curl -X POST localhost:8000/api/v1/agent/runs -H 'content-type: application/json' \
+     -d '{"query": "What are the risks of deploying LLMs in healthcare?"}'
+open http://localhost:8000/api/v1/agent/runs/<run_id>/trace
+```
 
 ---
 
@@ -281,7 +310,14 @@ data: {"stage": "COMPLETED", "status": "completed", ...}
 ## 📁 Project Structure
 
 ```
-app/
+runtime/           # the agent runtime (standalone package: pip install -e runtime)
+├── hivemind/      # loop, tools, state, recovery, context, planning, memory, env, multiagent, eval, chaos
+├── tests/         # 78 tests incl. crash-at-every-event-boundary
+├── evals/         # eval reports (planning ablation, single vs crew)
+└── docs/          # LESSONS.md, chaos report, screenshots
+
+backend/app/
+├── agentic/       # research workflow on the runtime + /api/v1/agent/runs
 ├── agents/        # Planner, Researcher, Critic, Writer, Evaluator
 ├── api/           # REST endpoints, routing, SSE streaming
 ├── core/          # Config, exceptions, logging, telemetry
