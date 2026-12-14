@@ -125,11 +125,45 @@ stored twice, so nothing can disagree.
 
 ### Chaos: `kill -9` at random moments
 
-<!-- CHAOS -->
+200 trials, **223 SIGKILLs** (up to 3 per run), 75 of them mid-tool-call, 31 non-idempotent calls reconciled.
+**0 invariant violations**: every email sent exactly once, every edit applied exactly once, every log well-formed.
+[Full report](docs/chaos-report.md)
+
+<img src="docs/img/crash-recovery-trace.png" width="820" alt="crash recovery trace">
 
 ### Evals
 
-<!-- EVALS -->
+15 world-checked tasks. Real OpenAI models. Every number below comes from an actual run; raw results in [`evals/`](evals).
+
+**Planning ablation** (k=3, 270 trials, $1.75):
+
+| config | pass@1 | pass^k | steps | cost/task |
+|---|---|---|---|---|
+| gpt-4.1-mini · none | **100%** | 100% | 6.8 | $0.0053 |
+| gpt-4.1-mini · incremental | 93% | 93% | 8.0 | $0.0070 |
+| gpt-4.1-mini · upfront | 89% | 73% | 8.7 | $0.0076 |
+| gpt-4o-mini · none | 69% | 67% | 9.2 | $0.0063 |
+| gpt-4o-mini · incremental | 69% | 60% | 9.9 | $0.0071 |
+| gpt-4o-mini · upfront | 67% | 53% | 10.4 | $0.0054 |
+
+*Planning didn't help on these tasks.* Pure ReAct was as good or better, and upfront plans hurt
+reliability most (pass^k drops): a plan written before reading the code is confidently wrong. These
+tasks take ~7 steps, so the planning overhead isn't repaid. That's a finding about this suite, not a law.
+
+**Single agent vs. crew** (coordinator + researcher/executor/verifier, k=2):
+
+| config | pass@1 | pass^k | tokens | cost/task | p50 latency |
+|---|---|---|---|---|---|
+| gpt-4.1-mini · single | 90% | 80% | 18.8k | $0.0083 | 20s |
+| gpt-4.1-mini · crew | 90% | **87%** | 39.2k | $0.0179 | 34s |
+| gpt-4o-mini · single | 63% | 60% | 46.3k | $0.0073 | 15s |
+| gpt-4o-mini · crew | **77%** | 67% | 101.1k | $0.0165 | 46s |
+
+*The verifier earns its cost for the weaker model* (+14 points on gpt-4o-mini, winning the hidden-test
+tasks) at ~2.2x the cost and ~3x latency. For the stronger model it buys reliability (pass^k), not accuracy.
+The crew's failure mode is coordination: on `email-once` the coordinator re-delegated the send after a gateway
+error, but each child run has its own idempotency keys, so the email went out twice. Idempotency keys
+scoped per run don't cover retries across agents. That's the next thing to fix.
 
 ## Design decisions worth arguing about
 
