@@ -1,2 +1,10 @@
 .DS_Store
 *.png
+
+# runtime
+runtime/.hivemind/
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.egg-info/

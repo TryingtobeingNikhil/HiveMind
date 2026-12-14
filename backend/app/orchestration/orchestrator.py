@@ -41,6 +41,7 @@ a separate file — because it has no independent utility.
 
 from __future__ import annotations
 
+import functools
 import logging
 import time
 from datetime import datetime, timezone
@@ -65,6 +66,23 @@ from app.core.telemetry import get_tracer
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
+
+
+def _traced(name: str):
+    """Span covering the whole stage. (Previously each stage opened a span in a
+    ``with`` block that closed before the stage's work ran, so every span
+    measured ~0ms.)"""
+
+    def deco(fn):
+        @functools.wraps(fn)
+        async def wrapper(self, state, *args, **kwargs):
+            with tracer.start_as_current_span(name) as span:
+                span.set_attribute("session_id", state.session_id if hasattr(state, "session_id") else str(state))
+                return await fn(self, state, *args, **kwargs)
+
+        return wrapper
+
+    return deco
 
 
 class ResearchOrchestrator:
@@ -114,6 +132,12 @@ class ResearchOrchestrator:
     # ── Public API ────────────────────────────────────────────────────────────
 
     async def run(self, query: str, session_id: str) -> WorkflowState:
+        with tracer.start_as_current_span("research.session") as span:
+            span.set_attribute("session_id", session_id)
+            span.set_attribute("query", query[:200])
+            return await self._run(query, session_id)
+
+    async def _run(self, query: str, session_id: str) -> WorkflowState:
         """
         Execute the full research pipeline for a query.
 
@@ -128,12 +152,9 @@ class ResearchOrchestrator:
         Returns:
             The final WorkflowState (status = "completed" or "failed").
         """
-        with tracer.start_as_current_span("research.session") as span:
-            span.set_attribute("session_id", session_id)
-            span.set_attribute("query", query[:200])
 
-            session_start = time.monotonic()
-            state = self._create_state(session_id, query)
+        session_start = time.monotonic()
+        state = self._create_state(session_id, query)
 
         # Persist initial state
         await self._repo.create(state)
@@ -328,14 +349,13 @@ class ResearchOrchestrator:
 
     # ── Private stage runners ─────────────────────────────────────────────────
 
+    @_traced("research.planning")
     async def _run_planning(self, state: WorkflowState) -> WorkflowState:
         """Execute the PLANNING stage."""
         session_id = state.session_id
         
-        with tracer.start_as_current_span("research.planning") as span:
-            span.set_attribute("session_id", session_id)
             
-            stage_start = time.monotonic()
+        stage_start = time.monotonic()
 
         logger.info(
             "agent_started",
@@ -504,15 +524,14 @@ class ResearchOrchestrator:
         await self._repo.update(new_state)
         return new_state
 
+    @_traced("research.critiquing")
     async def _run_critiquing(self, state: WorkflowState) -> WorkflowState:
         """Execute the CRITIQUING stage."""
         session_id = state.session_id
         
-        with tracer.start_as_current_span("research.critiquing") as span:
-            span.set_attribute("session_id", session_id)
 
-            stage_start = time.monotonic()
-            agent_started_at = datetime.now(timezone.utc)
+        stage_start = time.monotonic()
+        agent_started_at = datetime.now(timezone.utc)
 
         logger.info(
             "agent_started",
@@ -569,18 +588,17 @@ class ResearchOrchestrator:
 
         return new_state
 
+    @_traced("research.reporting")
     async def _run_reporting(self, state: WorkflowState) -> WorkflowState:
         """Execute the REPORTING stage."""
         session_id = state.session_id
         
-        with tracer.start_as_current_span("research.reporting") as span:
-            span.set_attribute("session_id", session_id)
 
-            stage_start = time.monotonic()
-            agent_started_at = datetime.now(timezone.utc)
+        stage_start = time.monotonic()
+        agent_started_at = datetime.now(timezone.utc)
 
-            assert state.plan is not None
-            assert state.critic_result is not None
+        assert state.plan is not None
+        assert state.critic_result is not None
 
         logger.info(
             "agent_started",
@@ -678,6 +696,7 @@ class ResearchOrchestrator:
 
         return new_state
 
+    @_traced("research.evaluating")
     async def _run_evaluating(
         self,
         state: WorkflowState,
@@ -698,12 +717,9 @@ class ResearchOrchestrator:
         """
         session_id = state.session_id
         
-        with tracer.start_as_current_span("research.evaluating") as span:
-            span.set_attribute("session_id", session_id)
-            span.set_attribute("iteration", iteration)
 
-            stage_start = time.monotonic()
-            agent_started_at = datetime.now(timezone.utc)
+        stage_start = time.monotonic()
+        agent_started_at = datetime.now(timezone.utc)
 
         logger.info(
             "agent_started",

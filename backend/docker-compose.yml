@@ -23,8 +23,8 @@ services:
   # ── Backend — FastAPI application ────────────────────────────────────────────
   backend:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: backend/Dockerfile
       target: runtime
     container_name: odr-backend
     restart: unless-stopped

@@ -1,6 +1,6 @@
 import { useHealthCheck } from '../hooks/useHealthCheck'
 
-export default function Header() {
+export default function Header({ mode = 'pipeline', onModeChange = () => {} }) {
   const { isOnline } = useHealthCheck()
 
   return (
@@ -18,14 +18,29 @@ export default function Header() {
           className="font-mono font-bold text-sm tracking-tight"
           style={{ color: 'var(--accent)' }}
         >
-          ODR
+          ⬢ HiveMind
         </span>
-        <span
-          className="text-xs font-medium hidden sm:block"
-          style={{ color: 'var(--text-secondary)' }}
+        <div
+          className="flex items-center rounded-md p-0.5 ml-3 text-xs"
+          style={{ backgroundColor: 'var(--bg-raised)', border: '1px solid var(--border-subtle)' }}
+          role="tablist"
         >
-          Open Deep Research
-        </span>
+          {[['pipeline', 'Pipeline'], ['agent', 'Agent']].map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={mode === id}
+              onClick={() => onModeChange(id)}
+              className="px-2.5 py-1 rounded"
+              style={{
+                backgroundColor: mode === id ? 'var(--bg-hover)' : 'transparent',
+                color: mode === id ? 'var(--text-primary)' : 'var(--text-muted)',
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Right — backend status */}
